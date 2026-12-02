@@ -13,7 +13,7 @@ REM  this (CMD reads the whole file in the startup code page).
 REM  Pure ASCII is the only encoding-independent fix.
 REM ============================================================
 
-cd /d "F:\self\chuansha"
+cd /d "%~dp0"
 
 REM ------------------------------------------------------------
 REM  Network proxy detection.

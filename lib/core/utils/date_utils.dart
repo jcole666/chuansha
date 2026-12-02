@@ -29,9 +29,4 @@ class DateUtils {
       return '${(diff.inDays / 365).floor()}年前';
     }
   }
-
-  /// 判断两个日期是否为同一天
-  static bool isSameDay(DateTime a, DateTime b) {
-    return a.year == b.year && a.month == b.month && a.day == b.day;
-  }
 }

@@ -14,14 +14,11 @@ class AppConstants {
   /// 天气缓存有效期（秒）
   static const int weatherCacheSeconds = 3600;
 
-  /// 图片最大宽度（像素）
+  /// 拍照/选图时的最大宽度（像素）
   static const int imageMaxWidth = 1024;
 
-  /// 图片压缩质量（0-100）
+  /// 拍照/选图压缩质量（0-100）
   static const int imageQuality = 85;
-
-  /// 图片缓存最大容量（MB）
-  static const int imageCacheMaxSize = 200;
 
   /// 候选池截断上限
   static const int maxTops = 15;
@@ -29,7 +26,7 @@ class AppConstants {
   static const int maxShoes = 10;
   static const int maxOuterwear = 10;
 
-  /// 最近穿着天数（用于新鲜度计算）
+  /// 最近穿着天数（推荐时尽量避开这些天穿过的衣服）
   static const int recentWearDays = 7;
 
   /// 久未穿着天数阈值

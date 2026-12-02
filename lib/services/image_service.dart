@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 
+import '../core/constants/app_constants.dart';
+
 /// 图片服务：拍照、相册选取、旋转
 ///
 /// 抠图功能见 [MattingService]（MODNet AI 自动去背景）
@@ -12,8 +14,8 @@ class ImageService {
   Future<File?> pickFromGallery() async {
     final picked = await _picker.pickImage(
       source: ImageSource.gallery,
-      imageQuality: 85,
-      maxWidth: 1024,
+      imageQuality: AppConstants.imageQuality,
+      maxWidth: AppConstants.imageMaxWidth.toDouble(),
     );
     if (picked == null) return null;
     return File(picked.path);
@@ -23,8 +25,8 @@ class ImageService {
   Future<File?> takePhoto() async {
     final picked = await _picker.pickImage(
       source: ImageSource.camera,
-      imageQuality: 85,
-      maxWidth: 1024,
+      imageQuality: AppConstants.imageQuality,
+      maxWidth: AppConstants.imageMaxWidth.toDouble(),
     );
     if (picked == null) return null;
     return File(picked.path);

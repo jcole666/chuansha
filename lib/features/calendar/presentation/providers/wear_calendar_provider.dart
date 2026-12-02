@@ -45,6 +45,118 @@ WearCountResult computeWearStats(
   return WearCountResult(counts: counts, lastDates: lastDates);
 }
 
+/// 一段时间内的穿着统计。
+class WearPeriodStats {
+  /// 有穿过衣服的天数（同一天多套只算一天）
+  final int wearDays;
+
+  /// 穿搭套数
+  final int outfits;
+
+  /// 最常穿单品，按出现次数从高到低
+  final List<MapEntry<String, int>> topItems;
+
+  /// 区间内的穿搭记录，日期从新到旧
+  final List<WearRecord> records;
+
+  const WearPeriodStats({
+    required this.wearDays,
+    required this.outfits,
+    required this.topItems,
+    required this.records,
+  });
+}
+
+/// 穿着报告可选的统计区间。
+///
+/// [start] / [end] 都包含当天，只比较年月日。两端都为空表示全部记录。
+class WearReportRange {
+  final DateTime? start;
+  final DateTime? end;
+
+  const WearReportRange({this.start, this.end});
+
+  /// 全部记录
+  static const all = WearReportRange();
+
+  /// 某一天所在的自然月
+  factory WearReportRange.thisMonth(DateTime now) {
+    return WearReportRange(
+      start: DateTime(now.year, now.month, 1),
+      end: DateTime(now.year, now.month + 1, 0),
+    );
+  }
+
+  /// 含今天在内往前 30 天
+  factory WearReportRange.recentMonth(DateTime now) {
+    final today = DateTime(now.year, now.month, now.day);
+    return WearReportRange(
+      start: today.subtract(const Duration(days: 29)),
+      end: today,
+    );
+  }
+
+  /// 自定义闭区间。调用方保证 [start] 不晚于 [end]。
+  factory WearReportRange.custom(DateTime start, DateTime end) {
+    return WearReportRange(
+      start: DateTime(start.year, start.month, start.day),
+      end: DateTime(end.year, end.month, end.day),
+    );
+  }
+
+  WearPeriodStats statsOf(List<WearRecord> records, {int topLimit = 3}) {
+    return computeWearPeriodStats(
+      records,
+      start: start,
+      end: end,
+      topLimit: topLimit,
+    );
+  }
+}
+
+/// 按日期区间统计穿搭。
+///
+/// 比较时只看年月日，所以穿着日带具体时刻也不会被区间终点漏掉。
+/// [start] / [end] 任一为空表示该方向不限制。
+WearPeriodStats computeWearPeriodStats(
+  List<WearRecord> records, {
+  DateTime? start,
+  DateTime? end,
+  int topLimit = 3,
+}) {
+  final startDay = _dateOnly(start);
+  final endDay = _dateOnly(end);
+
+  final matched = records.where((r) {
+    final day = _dateOnly(r.wearDate)!;
+    if (startDay != null && day.isBefore(startDay)) return false;
+    if (endDay != null && day.isAfter(endDay)) return false;
+    return true;
+  }).toList()..sort((a, b) => b.wearDate.compareTo(a.wearDate));
+
+  final days = matched.map((r) => _dateOnly(r.wearDate)).toSet().length;
+  final counts = <String, int>{};
+  for (final r in matched) {
+    for (final id in r.itemIds) {
+      counts[id] = (counts[id] ?? 0) + 1;
+    }
+  }
+  final sorted = counts.entries.toList()
+    ..sort((a, b) => b.value.compareTo(a.value));
+
+  return WearPeriodStats(
+    wearDays: days,
+    outfits: matched.length,
+    topItems: sorted.take(topLimit).toList(),
+    records: matched,
+  );
+}
+
+DateTime? _dateOnly(DateTime? value) {
+  if (value == null) return null;
+  return DateTime(value.year, value.month, value.day);
+}
+
 /// 穿搭日历状态
 class WearCalendarState {
   final List<WearRecord> records;
@@ -89,42 +201,18 @@ class WearCalendarState {
   }
 
   /// 本月穿搭天数（按日期去重）
-  int get wearDaysThisMonth {
-    final now = DateTime.now();
-    return records
-        .where(
-          (r) => r.wearDate.year == now.year && r.wearDate.month == now.month,
-        )
-        .map((r) => DateTime(r.wearDate.year, r.wearDate.month, r.wearDate.day))
-        .toSet()
-        .length;
-  }
+  int get wearDaysThisMonth =>
+      WearReportRange.thisMonth(DateTime.now()).statsOf(records).wearDays;
 
   /// 本月记录套数
-  int get outfitsThisMonth {
-    final now = DateTime.now();
-    return records
-        .where(
-          (r) => r.wearDate.year == now.year && r.wearDate.month == now.month,
-        )
-        .length;
-  }
+  int get outfitsThisMonth =>
+      WearReportRange.thisMonth(DateTime.now()).statsOf(records).outfits;
 
   /// 本月最常穿单品 Top N（按 itemIds 出现次数）
   List<MapEntry<String, int>> mostWornItemsThisMonth({int limit = 3}) {
-    final now = DateTime.now();
-    final counts = <String, int>{};
-    for (final r in records) {
-      if (r.wearDate.year != now.year || r.wearDate.month != now.month) {
-        continue;
-      }
-      for (final id in r.itemIds) {
-        counts[id] = (counts[id] ?? 0) + 1;
-      }
-    }
-    final sorted = counts.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    return sorted.take(limit).toList();
+    return WearReportRange.thisMonth(
+      DateTime.now(),
+    ).statsOf(records, topLimit: limit).topItems;
   }
 
   static bool _sameDay(DateTime a, DateTime b) {
@@ -139,6 +227,12 @@ class WearCalendarNotifier extends StateNotifier<WearCalendarState> {
 
   SupabaseClient get _client => Supabase.instance.client;
   final _uuid = const Uuid();
+
+  /// 穿着次数回写串行执行。
+  ///
+  /// 保存穿搭只等数据库插入，次数回写放到这条队列后面，避免用户干等
+  /// 每件衣服的更新。队列保证后一次用到的是更新后的记录，不会把次数写旧。
+  Future<void> _recomputeQueue = Future<void>.value();
 
   /// 当前用户 ID
   String? get _userId => _ref.read(currentUserIdProvider);
@@ -222,8 +316,8 @@ class WearCalendarNotifier extends StateNotifier<WearCalendarState> {
     try {
       await _client.from('wear_records').insert(record.toJson());
       state = state.copyWith(records: [...state.records, record]);
-      // 回写受影响衣物的穿着次数/上次穿着日（失败不影响主流程）
-      await _recomputeWearCounts(itemIds);
+      // 次数回写不挡住保存结果，日历可以马上显示出这套穿搭
+      _enqueueRecompute(itemIds);
       return true;
     } catch (_) {
       return false;
@@ -244,7 +338,7 @@ class WearCalendarNotifier extends StateNotifier<WearCalendarState> {
             .map((r) => r.id == updated.id ? updated : r)
             .toList(),
       );
-      await _recomputeWearCounts(affected.toList());
+      _enqueueRecompute(affected.toList());
       return true;
     } catch (_) {
       return false;
@@ -262,11 +356,23 @@ class WearCalendarNotifier extends StateNotifier<WearCalendarState> {
       state = state.copyWith(
         records: state.records.where((r) => r.id != recordId).toList(),
       );
-      await _recomputeWearCounts(affected.toList());
+      _enqueueRecompute(affected.toList());
       return true;
     } catch (_) {
       return false;
     }
+  }
+
+  /// 把次数回写排进队列。保存接口不必等它完成。
+  void _enqueueRecompute(List<String> itemIds) {
+    if (itemIds.isEmpty) return;
+    // 上一次失败也不能把后面的回写丢掉
+    _recomputeQueue = _recomputeQueue
+        .catchError((Object _, StackTrace _) {})
+        .then((_) async {
+          if (!mounted) return;
+          await _recomputeWearCounts(itemIds);
+        });
   }
 
   /// 重算受影响衣物的穿着次数和上次穿着日期。
@@ -277,14 +383,16 @@ class WearCalendarNotifier extends StateNotifier<WearCalendarState> {
   ///
   /// 覆盖 add/update/delete 三种变更路径，保证计数与日历记录始终一致。
   Future<void> _recomputeWearCounts(List<String> itemIds) async {
-    if (itemIds.isEmpty) return;
+    if (!mounted || itemIds.isEmpty) return;
 
     try {
-      // 从当前内存记录重算（纯函数，见 computeWearStats）
+      // 从当前内存记录重算（纯函数，见 computeWearStats）。
+      // 这里读的是执行时刻的记录，所以排在后面的任务能看到刚加上的穿搭。
       final result = computeWearStats(state.records, itemIds.toSet());
 
       // 逐件回写 Supabase（个人衣橱数据量小，逐件可接受）
       for (final id in itemIds) {
+        if (!mounted) return;
         final count = result.counts[id] ?? 0;
         final last = result.lastDates[id];
         await _client
@@ -297,6 +405,7 @@ class WearCalendarNotifier extends StateNotifier<WearCalendarState> {
             .eq('id', id);
       }
 
+      if (!mounted) return;
       // 刷新衣橱内存数据，让其它 Tab 读到最新计数
       await _ref.read(wardrobeListProvider.notifier).loadItems();
     } catch (_) {

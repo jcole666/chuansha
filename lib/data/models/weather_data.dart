@@ -1,3 +1,5 @@
+import '../../core/constants/app_constants.dart';
+
 /// 天气数据模型
 class WeatherData {
   /// 当前温度（摄氏度）
@@ -51,9 +53,10 @@ class WeatherData {
   /// 是否为大风天（风力 > 5 级，约 8 m/s）
   bool get isWindy => windSpeed >= 8.0;
 
-  /// 是否数据过期（超过 1 小时）
+  /// 是否数据过期
   bool get isStale {
-    return DateTime.now().difference(timestamp).inSeconds > 3600;
+    return DateTime.now().difference(timestamp).inSeconds >
+        AppConstants.weatherCacheSeconds;
   }
 
   /// 天气图标（Material Icons）

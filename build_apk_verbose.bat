@@ -7,7 +7,7 @@ REM  flutter/gradle output to build_log.txt so we can diagnose
 REM  where a build hangs. Pure ASCII on purpose (see build_apk.bat).
 REM ============================================================
 
-cd /d "F:\self\chuansha"
+cd /d "%~dp0"
 
 REM ------------------------------------------------------------
 REM  Network proxy detection.

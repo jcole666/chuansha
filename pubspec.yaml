@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
 
   # 后端（Supabase，无需 Google 服务）
   supabase_flutter: ^2.8.1
@@ -35,7 +37,8 @@ dependencies:
   geocoding: ^4.0.0
 
   # 工具
-  intl: ^0.20.3
+  # 跟 Flutter SDK 的 flutter_localizations 对齐（它锁在 0.20.2）
+  intl: ^0.20.2
   uuid: ^4.6.0
   image: ^4.8.0
 

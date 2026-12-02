@@ -18,7 +18,7 @@ REM
 REM  Pure ASCII on purpose (see build_apk.bat for why).
 REM ============================================================
 
-cd /d "F:\self\chuansha"
+cd /d "%~dp0"
 
 REM ------------------------------------------------------------
 REM  Proxy detection - identical to build_apk.bat.

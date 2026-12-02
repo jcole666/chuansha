@@ -7,6 +7,7 @@ import '../../../../../data/models/clothing_item.dart';
 import '../../../../../data/models/wear_record.dart';
 import '../../../wardrobe/presentation/providers/wardrobe_provider.dart';
 import '../providers/wear_calendar_provider.dart';
+import 'pick_outfit_dialog.dart';
 
 /// 穿搭日历页面
 ///
@@ -22,6 +23,10 @@ class WearCalendarPage extends ConsumerStatefulWidget {
 class _WearCalendarPageState extends ConsumerState<WearCalendarPage> {
   late DateTime _currentMonth;
   DateTime? _selectedDay;
+
+  /// 正在保存或复制穿搭。这段时间里底部按钮不可再点，避免连点记成两套。
+  bool _outfitBusy = false;
+  bool _copyingYesterday = false;
 
   @override
   void initState() {
@@ -284,9 +289,28 @@ class _WearCalendarPageState extends ConsumerState<WearCalendarPage> {
                 ),
               const Spacer(),
               Text(
-                '${dayRecords.length} 套穿搭',
+                '${dayRecords.length} 套',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
+              if (isToday)
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: _outfitBusy
+                      ? null
+                      : () => _copyYesterday(selected),
+                  icon: _copyingYesterday
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.history, size: 18),
+                  label: Text(_copyingYesterday ? '正在复制' : '复制昨天'),
+                ),
             ],
           ),
         ),
@@ -308,21 +332,32 @@ class _WearCalendarPageState extends ConsumerState<WearCalendarPage> {
                         )
                         .whereType<ClothingItem>()
                         .toList(),
-                    onEdit: () => _showPickItemsDialog(selected, dayRecords[i]),
-                    onDelete: () => _confirmDelete(dayRecords[i]),
+                    onEdit: () {
+                      if (_outfitBusy) return;
+                      _showPickItemsDialog(selected, dayRecords[i]);
+                    },
+                    onDelete: () {
+                      if (_outfitBusy) return;
+                      _confirmDelete(dayRecords[i]);
+                    },
                   ),
                 ),
         ),
 
-        // 底部新增按钮
         Padding(
           padding: const EdgeInsets.all(12),
           child: SizedBox(
             width: double.infinity,
             child: FilledButton.icon(
-              onPressed: () => _showPickItemsDialog(selected, null),
+              onPressed: _outfitBusy
+                  ? null
+                  : () => _showPickItemsDialog(selected, null),
               icon: const Icon(Icons.add),
-              label: Text(dayRecords.isEmpty ? '记录今天的穿搭' : '再加一套穿搭'),
+              label: Text(
+                dayRecords.isEmpty
+                    ? (isToday ? '记录今天的穿搭' : '记录这天的穿搭')
+                    : '再加一套穿搭',
+              ),
             ),
           ),
         ),
@@ -358,161 +393,122 @@ class _WearCalendarPageState extends ConsumerState<WearCalendarPage> {
     );
   }
 
+  void _setOutfitBusy(bool busy) {
+    if (!mounted || _outfitBusy == busy) return;
+    setState(() => _outfitBusy = busy);
+  }
+
+  /// 把昨天的每一套穿搭原样记到今天。
+  ///
+  /// 连点只会进一次：[_outfitBusy] 在任何等待之前就置上。
+  Future<void> _copyYesterday(DateTime today) async {
+    if (_outfitBusy) return;
+    setState(() {
+      _outfitBusy = true;
+      _copyingYesterday = true;
+    });
+
+    final messenger = ScaffoldMessenger.of(context);
+    final yesterday = DateTime(
+      today.year,
+      today.month,
+      today.day,
+    ).subtract(const Duration(days: 1));
+
+    try {
+      final calendar = ref.read(wearCalendarProvider);
+      final source = calendar
+          .recordsFor(yesterday)
+          .where((record) => record.itemIds.isNotEmpty)
+          .toList();
+      if (source.isEmpty) {
+        messenger.showSnackBar(const SnackBar(content: Text('昨天没有穿搭记录')));
+        return;
+      }
+
+      if (calendar.recordsFor(today).isNotEmpty) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('今天已经有穿搭'),
+            content: Text('仍要把昨天的 ${source.length} 套再记到今天吗？'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('复制'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+      }
+
+      final notifier = ref.read(wearCalendarProvider.notifier);
+      var okCount = 0;
+      var failCount = 0;
+      for (final record in source) {
+        final ok = await notifier.addRecord(
+          date: today,
+          name: record.name,
+          itemIds: List<String>.from(record.itemIds),
+          note: record.note,
+        );
+        if (ok) {
+          okCount++;
+        } else {
+          failCount++;
+        }
+      }
+      if (!mounted) return;
+
+      final String message;
+      if (okCount == 0) {
+        message = '复制失败，请检查网络后重试';
+      } else if (failCount > 0) {
+        message = '已复制 $okCount 套，还有 $failCount 套没保存成功';
+      } else if (okCount == 1) {
+        message = '已复制昨天的穿搭';
+      } else {
+        message = '已复制昨天的 $okCount 套穿搭';
+      }
+      messenger.showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _outfitBusy = false;
+          _copyingYesterday = false;
+        });
+      }
+    }
+  }
+
   /// 弹出选衣对话框（新增或编辑一条穿搭）
   void _showPickItemsDialog(DateTime date, WearRecord? existing) {
+    if (_outfitBusy) return;
     final allItems = ref.read(wardrobeListProvider).allItems;
+    final isToday = _isSameDay(date, DateTime.now());
+    final yesterday = DateTime(
+      date.year,
+      date.month,
+      date.day,
+    ).subtract(const Duration(days: 1));
+    final yesterdayRecords = isToday
+        ? ref.read(wearCalendarProvider).recordsFor(yesterday)
+        : const <WearRecord>[];
 
-    // 预选状态
-    final selectedIds = <String>{...?existing?.itemIds};
-    final nameController = TextEditingController(text: existing?.name ?? '');
-
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setState) {
-            return AlertDialog(
-              title: Text(existing == null ? '记录穿搭' : '修改穿搭'),
-              content: SizedBox(
-                width: double.maxFinite,
-                height: 420,
-                child: Column(
-                  children: [
-                    // 穿搭名称
-                    TextField(
-                      controller: nameController,
-                      decoration: InputDecoration(
-                        hintText: '穿搭名称（如：白天、晚上、约会，可空）',
-                        isDense: true,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '选择当天穿的衣服（可多选）',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 12),
-                    Expanded(
-                      child: GridView.builder(
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 3,
-                              crossAxisSpacing: 8,
-                              mainAxisSpacing: 8,
-                              childAspectRatio: 0.8,
-                            ),
-                        itemCount: allItems.length,
-                        itemBuilder: (_, i) {
-                          final item = allItems[i];
-                          final selected = selectedIds.contains(item.id);
-                          return GestureDetector(
-                            onTap: () => setState(() {
-                              selected
-                                  ? selectedIds.remove(item.id)
-                                  : selectedIds.add(item.id);
-                            }),
-                            child: Column(
-                              children: [
-                                Expanded(
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      border: Border.all(
-                                        color: selected
-                                            ? AppTheme.primaryColor
-                                            : Colors.grey.shade300,
-                                        width: selected ? 2 : 1,
-                                      ),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(7),
-                                      child: ItemImage(
-                                        imageUrl: item.imageUrl,
-                                        fit: BoxFit.cover,
-                                        thumbnailWidth: 300,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  item.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.labelSmall,
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('取消'),
-                ),
-                ElevatedButton(
-                  onPressed: selectedIds.isEmpty
-                      ? null
-                      : () async {
-                          final name = nameController.text.trim().isEmpty
-                              ? null
-                              : nameController.text.trim();
-                          // await 前先取出 messenger，await 之后 context 可能已失效
-                          final messenger = ScaffoldMessenger.of(context);
-                          final notifier = ref.read(
-                            wearCalendarProvider.notifier,
-                          );
-
-                          // 必须 await 并检查返回值：断网时若直接 pop，
-                          // 用户会以为记上了，其实日历里什么都没有（数据丢失错觉）。
-                          final bool ok;
-                          if (existing == null) {
-                            ok = await notifier.addRecord(
-                              date: date,
-                              name: name,
-                              itemIds: selectedIds.toList(),
-                            );
-                          } else {
-                            ok = await notifier.updateRecord(
-                              existing.copyWith(
-                                name: name,
-                                itemIds: selectedIds.toList(),
-                              ),
-                            );
-                          }
-
-                          // 对话框可能已被关掉：ctx 是弹窗自己的 BuildContext，
-                          // 跨 await 使用要单独用 ctx.mounted 兜底（State.mounted 只管 State.context）。
-                          if (!mounted || !ctx.mounted) return;
-
-                          if (ok) {
-                            Navigator.of(ctx).pop();
-                            messenger.showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  existing == null ? '已记录今天的穿搭' : '已保存',
-                                ),
-                              ),
-                            );
-                          } else {
-                            // 失败不关闭弹窗，让用户能直接重试
-                            messenger.showSnackBar(
-                              const SnackBar(content: Text('保存失败，请检查网络后重试')),
-                            );
-                          }
-                        },
-                  child: const Text('保存'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (_) => PickOutfitDialog(
+        date: date,
+        existing: existing,
+        items: allItems,
+        yesterdayRecords: yesterdayRecords,
+        onBusy: _setOutfitBusy,
+      ),
     );
   }
 

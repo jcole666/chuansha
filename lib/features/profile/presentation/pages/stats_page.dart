@@ -5,12 +5,13 @@ import '../../../../../core/theme/app_theme.dart';
 import '../../../../../data/models/clothing_item.dart';
 import '../../../../../shared/widgets/empty_state.dart';
 import '../../../../../shared/widgets/item_image.dart';
+import '../../../../../data/models/wear_record.dart';
 import '../../../calendar/presentation/providers/wear_calendar_provider.dart';
 import '../../../wardrobe/presentation/providers/wardrobe_provider.dart';
 
 /// 统计分析页面
 ///
-/// - 本月报告（穿搭天数 / 记录套数 / 最常穿单品 Top3）
+/// - 穿着报告（本月 / 近一个月 / 自选区间 / 全部，含这段时间的穿着记录）
 /// - 穿着频次排行
 /// - 性价比分析
 /// - 最常穿 / 久未穿
@@ -22,7 +23,13 @@ class StatsPage extends ConsumerStatefulWidget {
   ConsumerState<StatsPage> createState() => _StatsPageState();
 }
 
+enum _ReportSpan { month, recent, custom, all }
+
 class _StatsPageState extends ConsumerState<StatsPage> {
+  _ReportSpan _span = _ReportSpan.month;
+  DateTime? _customStart;
+  DateTime? _customEnd;
+
   @override
   void initState() {
     super.initState();
@@ -53,57 +60,327 @@ class _StatsPageState extends ConsumerState<StatsPage> {
 
     // 「久未穿着」先算一次：0 件时整块隐藏，不再留一个空标题
     final longNotWorn = _longNotWorn(items);
+    final now = DateTime.now();
+    final range = _rangeFor(now);
+    final period = range.statsOf(records);
+    final history = _historyLines(period.records);
+    final itemsById = {for (final item in items) item.id: item};
 
     return Scaffold(
       appBar: AppBar(title: const Text('穿着统计')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // 本月报告
-          _buildMonthlyReport(context, calendar, items),
-          const SizedBox(height: 20),
-
-          _buildSectionTitle(context, '👑 穿着最多'),
-          ..._topWorn(items).map((i) => _rankRow(context, i, 'worn')),
-
-          const SizedBox(height: 20),
-          _buildSectionTitle(context, '💸 性价比最低'),
-          ..._worstCpw(items).map((i) => _rankRow(context, i, 'cpw')),
-
-          // ⏰ 久未穿着（都还在穿时给一句说明，而不是空标题 + 空列表）
-          if (longNotWorn.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            _buildSectionTitle(context, '⏰ 久未穿着'),
-            ...longNotWorn.map((i) => _rankRow(context, i, 'notworn')),
-          ] else if (items.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            _buildSectionTitle(context, '⏰ 久未穿着'),
-            Text(
-              '最近都在穿，没有闲置超过 ${AppConstants.longNotWornDays} 天的衣物',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: context.textSecondaryColor,
+      body: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                _buildMonthlyReport(
+                  context,
+                  period: period,
+                  rangeLabel: _rangeLabel(range, now),
+                  items: items,
+                ),
+                if (history.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  _buildSectionTitle(context, '📅 穿着记录 · ${period.outfits} 套'),
+                ],
+              ]),
+            ),
+          ),
+          if (history.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) =>
+                      _buildHistoryLine(context, history[index], itemsById),
+                  childCount: history.length,
+                ),
               ),
             ),
-          ],
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                _buildSectionTitle(context, '👑 穿着最多'),
+                ..._topWorn(items).map((i) => _rankRow(context, i, 'worn')),
 
-          const SizedBox(height: 20),
-          _buildSectionTitle(context, '📊 分类分布'),
-          _buildCategoryChart(context, items),
+                const SizedBox(height: 20),
+                _buildSectionTitle(context, '💸 性价比最低'),
+                ..._worstCpw(items).map((i) => _rankRow(context, i, 'cpw')),
+
+                // ⏰ 久未穿着（都还在穿时给一句说明，而不是空标题 + 空列表）
+                if (longNotWorn.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  _buildSectionTitle(context, '⏰ 久未穿着'),
+                  ...longNotWorn.map((i) => _rankRow(context, i, 'notworn')),
+                ] else if (items.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  _buildSectionTitle(context, '⏰ 久未穿着'),
+                  Text(
+                    '最近都在穿，没有闲置超过 ${AppConstants.longNotWornDays} 天的衣物',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: context.textSecondaryColor,
+                    ),
+                  ),
+                ],
+
+                const SizedBox(height: 20),
+                _buildSectionTitle(context, '📊 分类分布'),
+                _buildCategoryChart(context, items),
+              ]),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  /// 本月报告卡片
-  Widget _buildMonthlyReport(
+  WearReportRange _rangeFor(DateTime now) {
+    switch (_span) {
+      case _ReportSpan.month:
+        return WearReportRange.thisMonth(now);
+      case _ReportSpan.recent:
+        return WearReportRange.recentMonth(now);
+      case _ReportSpan.custom:
+        return WearReportRange.custom(_customStart!, _customEnd!);
+      case _ReportSpan.all:
+        return WearReportRange.all;
+    }
+  }
+
+  String _rangeLabel(WearReportRange range, DateTime now) {
+    switch (_span) {
+      case _ReportSpan.month:
+        return '${now.year}年${now.month}月';
+      case _ReportSpan.recent:
+      case _ReportSpan.custom:
+        return '${_formatDay(range.start!)} – ${_formatDay(range.end!)}';
+      case _ReportSpan.all:
+        return '全部记录';
+    }
+  }
+
+  String _formatDay(DateTime day) {
+    final year = day.year == DateTime.now().year ? '' : '${day.year}年';
+    return '$year${day.month}月${day.day}日';
+  }
+
+  String _chipText(_ReportSpan span) {
+    switch (span) {
+      case _ReportSpan.month:
+        return '本月';
+      case _ReportSpan.recent:
+        return '近一个月';
+      case _ReportSpan.custom:
+        if (_customStart != null && _customEnd != null) {
+          return '${_customStart!.month}/${_customStart!.day}'
+              '–${_customEnd!.month}/${_customEnd!.day}';
+        }
+        return '自定义';
+      case _ReportSpan.all:
+        return '全部';
+    }
+  }
+
+  String get _emptyHint {
+    switch (_span) {
+      case _ReportSpan.month:
+        return '这个月还没有穿过衣服';
+      case _ReportSpan.recent:
+        return '近一个月还没有穿过衣服';
+      case _ReportSpan.custom:
+        return '这段时间还没有穿过衣服';
+      case _ReportSpan.all:
+        return '还没有穿过衣服';
+    }
+  }
+
+  String get _topTitle => _span == _ReportSpan.month ? '这个月最常穿' : '最常穿';
+
+  Future<void> _onSpanTap(_ReportSpan span) async {
+    if (span == _ReportSpan.custom) {
+      await _pickCustomRange();
+      return;
+    }
+    setState(() => _span = span);
+  }
+
+  Future<void> _pickCustomRange() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    var start = _customStart ?? DateTime(now.year, now.month, 1);
+    var end = _customEnd ?? today;
+    if (start.isAfter(today)) start = today;
+    if (end.isAfter(today)) end = today;
+    if (start.isAfter(end)) start = end;
+
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2015),
+      lastDate: today,
+      initialDateRange: DateTimeRange(start: start, end: end),
+      helpText: '选择统计区间',
+      cancelText: '取消',
+      saveText: '确定',
+      locale: const Locale('zh', 'CN'),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _span = _ReportSpan.custom;
+      _customStart = DateTime(
+        picked.start.year,
+        picked.start.month,
+        picked.start.day,
+      );
+      _customEnd = DateTime(picked.end.year, picked.end.month, picked.end.day);
+    });
+  }
+
+  List<_HistoryLine> _historyLines(List<WearRecord> records) {
+    final lines = <_HistoryLine>[];
+    DateTime? previous;
+    for (final record in records) {
+      final day = DateTime(
+        record.wearDate.year,
+        record.wearDate.month,
+        record.wearDate.day,
+      );
+      if (previous != day) {
+        lines.add(_HistoryLine.header(day));
+        previous = day;
+      }
+      lines.add(_HistoryLine.outfit(record));
+    }
+    return lines;
+  }
+
+  Widget _buildHistoryLine(
     BuildContext context,
-    WearCalendarState calendar,
-    List<ClothingItem> items,
+    _HistoryLine line,
+    Map<String, ClothingItem> itemsById,
   ) {
+    final day = line.day;
+    if (day != null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 8),
+        child: Text(
+          _dayHeading(day),
+          style: Theme.of(
+            context,
+          ).textTheme.labelLarge?.copyWith(color: context.textSecondaryColor),
+        ),
+      );
+    }
+
+    final record = line.record!;
+    final names = <String>[];
+    final thumbs = <Widget>[];
+    for (final id in record.itemIds) {
+      final item = itemsById[id];
+      names.add(item?.name ?? '已删除');
+      thumbs.add(
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: item == null
+                  ? ColoredBox(
+                      color: context.subtleFillColor,
+                      child: const Icon(
+                        Icons.close,
+                        size: 16,
+                        color: Colors.grey,
+                      ),
+                    )
+                  : ItemImage(
+                      imageUrl: item.imageUrl,
+                      fit: BoxFit.cover,
+                      thumbnailWidth: 120,
+                    ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final title = (record.name == null || record.name!.trim().isEmpty)
+        ? '穿搭'
+        : record.name!.trim();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 72,
+            child: Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  height: 40,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: thumbs,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  names.join('、'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: context.textSecondaryColor,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _dayHeading(DateTime day) {
+    const weeks = ['一', '二', '三', '四', '五', '六', '日'];
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final prefix = day == today
+        ? '今天 · '
+        : day == yesterday
+        ? '昨天 · '
+        : '';
+    final year = day.year == today.year ? '' : '${day.year}年';
+    return '$prefix$year${day.month}月${day.day}日 周${weeks[day.weekday - 1]}';
+  }
+
+  /// 穿着报告卡片。区间可以是本月、近一个月、自定义或全部。
+  Widget _buildMonthlyReport(
+    BuildContext context, {
+    required WearPeriodStats period,
+    required String rangeLabel,
+    required List<ClothingItem> items,
+  }) {
     final theme = Theme.of(context);
-    final days = calendar.wearDaysThisMonth;
-    final outfits = calendar.outfitsThisMonth;
-    final top = calendar.mostWornItemsThisMonth(limit: 3);
+    final days = period.wearDays;
+    final outfits = period.outfits;
+    final top = period.topItems;
+    final title = _span == _ReportSpan.month ? '本月报告' : '穿着报告';
 
     return Card(
       margin: EdgeInsets.zero,
@@ -112,24 +389,35 @@ class _StatsPageState extends ConsumerState<StatsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 标题
             Row(
               children: [
                 Icon(Icons.assessment, color: AppTheme.primaryColor, size: 20),
                 const SizedBox(width: 8),
                 Text(
-                  '本月报告',
+                  title,
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                const Spacer(),
-                Text(
-                  '${DateTime.now().year} 年 ${DateTime.now().month} 月',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: Colors.grey,
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              rangeLabel,
+              style: theme.textTheme.labelSmall?.copyWith(color: Colors.grey),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final span in _ReportSpan.values)
+                  ChoiceChip(
+                    label: Text(_chipText(span)),
+                    selected: _span == span,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => _onSpanTap(span),
                   ),
-                ),
               ],
             ),
             const SizedBox(height: 14),
@@ -164,7 +452,7 @@ class _StatsPageState extends ConsumerState<StatsPage> {
             // 最常穿 Top3
             if (top.isNotEmpty) ...[
               Text(
-                '这个月最常穿',
+                _topTitle,
                 style: theme.textTheme.labelSmall?.copyWith(color: Colors.grey),
               ),
               const SizedBox(height: 8),
@@ -177,7 +465,7 @@ class _StatsPageState extends ConsumerState<StatsPage> {
               }),
             ] else
               Text(
-                '这个月还没有穿过衣服',
+                _emptyHint,
                 style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey),
               ),
           ],
@@ -456,4 +744,12 @@ class _StatsPageState extends ConsumerState<StatsPage> {
       }).toList(),
     );
   }
+}
+
+class _HistoryLine {
+  final DateTime? day;
+  final WearRecord? record;
+
+  const _HistoryLine.header(this.day) : record = null;
+  _HistoryLine.outfit(this.record) : day = null;
 }

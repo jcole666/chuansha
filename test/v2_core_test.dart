@@ -209,4 +209,56 @@ void main() {
       expect(top[1].value, 2);
     });
   });
+
+  group('穿着报告区间', () {
+    final records = [
+      _record(
+        id: 'old',
+        date: DateTime(2026, 10, 11, 18),
+        itemIds: ['A'],
+      ),
+      _record(id: 'edge', date: DateTime(2026, 10, 12, 23), itemIds: ['A']),
+      _record(id: 'mid', date: DateTime(2026, 11, 1), itemIds: ['B', 'A']),
+      _record(id: 'today', date: DateTime(2026, 11, 10, 9), itemIds: ['B']),
+      _record(id: 'next', date: DateTime(2026, 11, 11), itemIds: ['C']),
+    ];
+
+    test('近一个月含今天往前 30 天，并按天比较', () {
+      final range = WearReportRange.recentMonth(DateTime(2026, 11, 10, 15));
+      expect(range.start, DateTime(2026, 10, 12));
+      expect(range.end, DateTime(2026, 11, 10));
+
+      final stats = range.statsOf(records);
+      expect(stats.records.map((r) => r.id).toList(), ['today', 'mid', 'edge']);
+      expect(stats.wearDays, 3);
+      expect(stats.outfits, 3);
+      // A、B 各出现 2 次，并列最常穿
+      expect(stats.topItems.map((e) => e.key).toSet(), {'A', 'B'});
+      expect(stats.topItems.map((e) => e.value).toSet(), {2});
+    });
+
+    test('自定义区间包含起止当天', () {
+      final stats = WearReportRange.custom(
+        DateTime(2026, 11, 1, 8),
+        DateTime(2026, 11, 10, 20),
+      ).statsOf(records);
+      expect(stats.records.map((r) => r.id).toList(), ['today', 'mid']);
+    });
+
+    test('全部不过滤日期', () {
+      final stats = WearReportRange.all.statsOf(records, topLimit: 1);
+      expect(stats.outfits, 5);
+      expect(stats.wearDays, 5);
+      expect(stats.topItems.single.key, 'A');
+      expect(stats.topItems.single.value, 3);
+    });
+
+    test('本月只统计当月', () {
+      final stats = WearReportRange.thisMonth(
+        DateTime(2026, 11, 10),
+      ).statsOf(records);
+      expect(stats.records.map((r) => r.id).toList(), ['next', 'today', 'mid']);
+      expect(stats.wearDays, 3);
+    });
+  });
 }

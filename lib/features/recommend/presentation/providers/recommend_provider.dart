@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/constants/app_constants.dart';
 import '../../../../core/error_log.dart';
 import '../../../../data/models/weather_data.dart';
 import '../../../../data/models/clothing_item.dart';
@@ -7,6 +8,7 @@ import '../../../../services/weather_service.dart';
 import '../../../../services/recommendation_service.dart';
 import '../../../../data/repositories/wardrobe_repository.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../calendar/presentation/providers/wear_calendar_provider.dart';
 import '../../../wardrobe/presentation/providers/wardrobe_provider.dart';
 import 'preference_provider.dart';
 
@@ -115,16 +117,21 @@ class RecommendNotifier extends StateNotifier<RecommendState> {
         _loadWeather(),
         _repository.getItems(userId),
         _ref.read(preferenceProvider.notifier).load(),
+        // 推荐要避开最近穿过的衣服，顺手把日历拉齐
+        _ref.read(wearCalendarProvider.notifier).load(),
       ]);
 
       final weather = results[0] as WeatherData?;
       final items = results[1] as List<ClothingItem>;
 
-      if (weather != null && items.length >= 5) {
+      if (weather != null &&
+          items.length >= AppConstants.minItemsForRecommendation) {
         final recs = _recommendationService.recommend(
           items: items,
           weather: weather,
+          recentItemIds: _recentItemIds(),
           preference: _buildProfile(items),
+          count: AppConstants.recommendationCount,
         );
         state = state.copyWith(
           recommendations: recs,
@@ -192,11 +199,14 @@ class RecommendNotifier extends StateNotifier<RecommendState> {
 
     try {
       final items = await _repository.getItems(userId);
-      if (state.weather != null && items.length >= 5) {
+      if (state.weather != null &&
+          items.length >= AppConstants.minItemsForRecommendation) {
         final recs = _recommendationService.recommend(
           items: items,
           weather: state.weather!,
+          recentItemIds: _recentItemIds(),
           preference: _buildProfile(items),
+          count: AppConstants.recommendationCount,
         );
         state = state.copyWith(
           recommendations: recs,
@@ -212,6 +222,27 @@ class RecommendNotifier extends StateNotifier<RecommendState> {
         recommendError: '推荐加载失败，请检查网络后重试',
       );
     }
+  }
+
+  /// 最近 [AppConstants.recentWearDays] 天穿过的衣物 ID。
+  ///
+  /// 推荐服务会优先避开这些，衣橱太小时再回退到完整候选池。
+  List<String> _recentItemIds() {
+    final cutoff = DateTime.now().subtract(
+      const Duration(days: AppConstants.recentWearDays),
+    );
+    final cutoffDay = DateTime(cutoff.year, cutoff.month, cutoff.day);
+    final ids = <String>{};
+    for (final record in _ref.read(wearCalendarProvider).records) {
+      final day = DateTime(
+        record.wearDate.year,
+        record.wearDate.month,
+        record.wearDate.day,
+      );
+      if (day.isBefore(cutoffDay)) continue;
+      ids.addAll(record.itemIds);
+    }
+    return ids.toList(growable: false);
   }
 
   /// 从当前反馈记录构建偏好画像

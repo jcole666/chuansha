@@ -65,3 +65,12 @@ flutter_*.log
 build_log.txt
 screen_check*.png
 screen_check*.jpg
+
+# 本地实验图 / 一次性审计报告（不要进仓库）
+testpicture/
+tools/model/
+deliverables/gstack/
+
+# Android 本地构建产物（根目录 /build/ 已忽略，这里补上模块目录）
+android/build/
+android/.gradle/

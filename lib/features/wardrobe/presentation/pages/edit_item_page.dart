@@ -7,6 +7,7 @@ import '../../../../../core/constants/category_data.dart';
 import '../../../../../core/constants/style_data.dart';
 import '../../../../../core/constants/color_data.dart';
 import '../../../../../shared/widgets/tag_chip.dart';
+import '../../../../../shared/widgets/customizable_tag_selector.dart';
 import '../../../../../shared/widgets/color_swatch.dart' as widgets;
 import '../../../../../shared/widgets/empty_state.dart';
 import '../../../../../shared/widgets/loading_overlay.dart';
@@ -43,6 +44,7 @@ class _EditItemPageState extends ConsumerState<EditItemPage> {
   late String? _subCategory;
   late List<String> _colors;
   late List<String> _styleTags;
+  late List<String> _customStyleTags;
   late List<String> _seasonTags;
   late List<String> _occasionTags;
   late String? _wearFrequency;
@@ -72,6 +74,9 @@ class _EditItemPageState extends ConsumerState<EditItemPage> {
     _subCategory = item.subCategory;
     _colors = item.colors.map((c) => c.name).toList();
     _styleTags = List.from(item.styleTags);
+    _customStyleTags = item.styleTags
+        .where((tag) => !StyleData.presetStyles.contains(tag))
+        .toList();
     _seasonTags = List.from(item.seasonTags);
     _occasionTags = List.from(item.occasionTags);
     _wearFrequency = item.wearFrequency;
@@ -291,27 +296,29 @@ class _EditItemPageState extends ConsumerState<EditItemPage> {
           ),
           const SizedBox(height: 20),
 
-          // === 风格 ===
+          // === 风格（和录入页一样，支持自定义标签）===
           _buildSectionTitle('风格标签'),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: StyleData.presetStyles.map((style) {
-              return TagChip(
-                label: style,
-                isSelected: _styleTags.contains(style),
-                onSelected: (_) {
-                  setState(() {
-                    if (_styleTags.contains(style)) {
-                      _styleTags.remove(style);
-                    } else {
-                      _styleTags.add(style);
-                    }
-                  });
-                },
-              );
-            }).toList(),
+          CustomizableTagSelector(
+            allTags: [...StyleData.presetStyles, ..._customStyleTags],
+            selectedTags: _styleTags,
+            onTagToggled: (tag) {
+              setState(() {
+                if (!_styleTags.remove(tag)) {
+                  _styleTags.add(tag);
+                }
+              });
+            },
+            onTagAdded: (tag) {
+              setState(() {
+                if (!_customStyleTags.contains(tag)) {
+                  _customStyleTags.add(tag);
+                }
+                if (!_styleTags.contains(tag)) {
+                  _styleTags.add(tag);
+                }
+              });
+            },
           ),
           const SizedBox(height: 20),
 
