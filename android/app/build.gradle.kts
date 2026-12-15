@@ -50,8 +50,13 @@ android {
         // 之前只有 arm64-v8a：模拟器（x86_64）和部分老机型装不上。
         // 现在补 armeabi-v7a（32 位老机）与 x86_64（模拟器）。
         // 想要体积最小的话，发布时可用 --split-per-abi 出分包。
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        // --split-per-abi 时 Flutter 会自动按目标 ABI 拆分，
+        // 此时不能再设 abiFilters，否则 Gradle 报
+        // "Conflicting configuration: abiFilters cannot be present when splits abi filters are set"。
+        if (!project.hasProperty("split-per-abi")) {
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            }
         }
     }
 
