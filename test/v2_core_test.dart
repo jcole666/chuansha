@@ -212,11 +212,7 @@ void main() {
 
   group('穿着报告区间', () {
     final records = [
-      _record(
-        id: 'old',
-        date: DateTime(2026, 10, 11, 18),
-        itemIds: ['A'],
-      ),
+      _record(id: 'old', date: DateTime(2026, 10, 11, 18), itemIds: ['A']),
       _record(id: 'edge', date: DateTime(2026, 10, 12, 23), itemIds: ['A']),
       _record(id: 'mid', date: DateTime(2026, 11, 1), itemIds: ['B', 'A']),
       _record(id: 'today', date: DateTime(2026, 11, 10, 9), itemIds: ['B']),
