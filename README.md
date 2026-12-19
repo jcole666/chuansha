@@ -87,12 +87,10 @@ adb connect 手机IP:5555
 # 之后拔掉数据线也能 flutter run
 ```
 
-> ⚠️ **不要用 Android 模拟器测抠图**：`onnxruntime` 插件只提供 `arm64-v8a` /
-> `armeabi-v7a` 的预编译库，**没有 x86_64**。模拟器是 x86 架构，装上去
-> `libonnxruntime.so` 加载不了，AI 抠图会静默降级成旧的纯色背景算法，
-> 测出来的效果没有参考价值。
+> AI 抠图现在走 `flutter_onnxruntime`。效果请以真机为准；运行库加载失败时会
+> 降级成纯色背景算法。
 >
-> 想在电脑上跑需要 **Windows 桌面版**（`onnxruntime` / `jni` 都支持 Windows），
+> 想在电脑上跑需要 **Windows 桌面版**（`flutter_onnxruntime` 支持 Windows），
 > 但要先装 Visual Studio 的「使用 C++ 的桌面开发」组件（约 7–10GB），
 > 且 `image_picker` 在 Windows 上只能选文件、不能拍照。
 
@@ -179,11 +177,48 @@ flutter build apk --release --dart-define=OWM_API_KEY=你的密钥
 
 ### iOS
 
+iPhone **不能**像 Android 那样直接发一个安装包双击安装。必须用 Mac + Xcode 签名后装到手机上。
+
+最低系统：**iOS 16**。需要一台 Mac、Xcode，以及朋友的 Apple ID（免费账号即可，但签名大约 7 天要重装一次）。
+
+#### 让朋友的 iPhone 用上（推荐）
+
+1. 用数据线把 iPhone 连到 Mac，手机上点「信任这台电脑」。
+2. iPhone：**设置 → 隐私与安全性 → 开发者模式** 打开（iOS 16+ 第一次装开发包需要）。
+3. Mac 打开 Xcode → Settings → Accounts，登录你的 Apple ID。
+4. 打开工程签名：
+   ```bash
+   open ios/Runner.xcworkspace
+   ```
+   选中 **Runner** → **Signing & Capabilities** → Team 选你的 Apple ID。
+   Bundle Identifier 若提示冲突，改成你自己的，例如 `com.yourname.chuansha`。
+5. 运行：
+   ```bash
+   chmod +x run_ios.sh
+   ./run_ios.sh --device
+   ```
+   或：
+   ```bash
+   flutter devices
+   flutter run -d <iPhone的名字> --dart-define=OWM_API_KEY=你的密钥
+   ```
+6. 第一次打开若提示「未受信任的开发者」：iPhone **设置 → 通用 → VPN 与设备管理** → 信任该 Apple ID。
+
+没有数据线时，也可以先在 Mac 上用模拟器看界面：
+
+```bash
+./run_ios.sh --simulator
+```
+
+模拟器没有真实相机，录入衣服请走相册；定位/天气在模拟器上通常会落到默认城市。
+
+#### 正式分发
+
+上架 App Store 或 TestFlight 需要 **Apple Developer Program**（付费账号），并配置自己的 Team 与 Bundle Identifier：
+
 ```bash
 flutter build ipa --dart-define=OWM_API_KEY=你的密钥
 ```
-
-需要在 Xcode 里配置自己的 Team 与 Bundle Identifier。
 
 ---
 
@@ -245,15 +280,16 @@ assets/
 ## 开发说明
 
 ```bash
-flutter pub get          # 拉依赖（新增 onnxruntime 后必须执行一次）
+flutter pub get          # 拉依赖（更换 flutter_onnxruntime 后必须执行一次）
 flutter analyze          # 静态检查
 flutter test             # 单元测试
 dart format lib/         # 格式化
 ```
 
-> AI 抠图依赖 `onnxruntime` 与 `assets/models/` 下的两个模型
+> AI 抠图依赖 `flutter_onnxruntime` 与 `assets/models/` 下的两个模型
 > （`rmbg14_fp16.onnx` 84MB + `modnet_fp16.onnx` 12MB，均已入库）。
 > 换机器 / 拉新代码后先 `flutter pub get`，否则 `AiMattingService` 无法编译。
+> iOS 构建走 Swift Package Manager，首次编译会下载 ONNX Runtime 运行库。
 
 > 若 `flutter analyze` 报 `CreateFile failed 231（管道范例都在使用中）`，
 > 那是 Windows 管道句柄耗尽的环境问题，重启终端或改用 IDE 分析器即可。

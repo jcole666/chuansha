@@ -1,10 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 import 'package:image/image.dart' as img;
-import 'package:onnxruntime/onnxruntime.dart';
 
 import 'matte_blend.dart';
 
@@ -89,9 +89,8 @@ class AiMattingService {
   /// 而真实前景/背景几乎不受影响。
   static const double _alphaSharpen = 1.8;
 
+  final OnnxRuntime _ort = OnnxRuntime();
   final Map<String, OrtSession> _sessions = {};
-  final Map<String, OrtSessionOptions> _options = {};
-  bool _envInited = false;
 
   /// 最近一次失败的原始原因（UI 可用来显示更精确的提示）
   String? lastError;
@@ -118,22 +117,12 @@ class AiMattingService {
     final cached = _sessions[spec.asset];
     if (cached != null) return cached;
 
-    if (!_envInited) {
-      OrtEnv.instance.init();
-      _envInited = true;
-    }
+    // 线程数在创建 session 时传入；手机上限制并发，避免抠图把 UI 卡死。
+    final session = await _ort.createSessionFromAsset(
+      spec.asset,
+      options: OrtSessionOptions(interOpNumThreads: 1, intraOpNumThreads: 2),
+    );
 
-    // 关键：线程数必须在创建 session **之前**设置 ——
-    // OrtSessionOptions 是在 fromBuffer() 里被消费的，之后再改不生效。
-    final opts = OrtSessionOptions();
-    opts.setInterOpNumThreads(1);
-    opts.setIntraOpNumThreads(2);
-
-    final raw = await rootBundle.load(spec.asset);
-    final bytes = raw.buffer.asUint8List();
-    final session = OrtSession.fromBuffer(bytes, opts);
-
-    _options[spec.asset] = opts;
     _sessions[spec.asset] = session;
     return session;
   }
@@ -193,40 +182,33 @@ class AiMattingService {
     }
 
     // 3) 推理
-    final inputOrt = OrtValueTensor.createTensorWithDataList(inputData, [
-      1,
-      3,
-      size,
-      size,
-    ]);
-    final inputs = <String, OrtValue>{'input': inputOrt};
-    final runOptions = OrtRunOptions();
+    final inputName = session.inputNames.isNotEmpty
+        ? session.inputNames.first
+        : 'input';
+    final inputOrt = await OrtValue.fromList(inputData, [1, 3, size, size]);
 
-    List<OrtValue?>? outputs;
+    late final Map<String, OrtValue> outputs;
     try {
-      // runAsync 签名返回可空的 Future（首次调用才初始化 isolate），
-      // 这里显式判空，避免 null 解引用。
-      final future = session.runAsync(runOptions, inputs);
-      if (future == null) {
-        throw const AiMattingException('抠图模型未能启动推理');
-      }
-      outputs = await future;
+      outputs = await session.run({inputName: inputOrt});
     } catch (e) {
-      if (e is AiMattingException) rethrow;
       throw AiMattingException('推理失败：$e');
     } finally {
-      inputOrt.release();
-      runOptions.release();
+      await inputOrt.dispose();
     }
 
-    if (outputs.isEmpty || outputs.first == null) {
+    if (outputs.isEmpty) {
       throw const AiMattingException('模型没有返回结果');
     }
 
     // 4) 取出 [1,1,H,W] 的 alpha，压平成一维
-    final outValue = outputs.first!;
-    final alpha = _flattenAlpha(outValue.value, plane);
-    outValue.release();
+    final outputName = session.outputNames.isNotEmpty
+        ? session.outputNames.first
+        : outputs.keys.first;
+    final outValue = outputs[outputName] ?? outputs.values.first;
+    final alpha = _flattenAlpha(await outValue.asFlattenedList(), plane);
+    for (final value in outputs.values) {
+      await value.dispose();
+    }
 
     // 5) 放大回原图尺寸
     final origW = original.width;
@@ -277,23 +259,14 @@ class AiMattingService {
   /// 释放模型与运行环境（页面销毁 / App 退出时调用）
   void dispose() {
     for (final s in _sessions.values) {
-      s.release();
-    }
-    for (final o in _options.values) {
-      o.release();
+      unawaited(s.close());
     }
     _sessions.clear();
-    _options.clear();
-    if (_envInited) {
-      OrtEnv.instance.release();
-      _envInited = false;
-    }
   }
 
   /// 把模型输出（可能是嵌套 List 或 typed list）压平成长度 [expected] 的 alpha。
   ///
-  /// `OrtValueTensor.value` 对 [1,1,H,W] 返回的是四层嵌套的
-  /// `List<List<List<List<double>>>>>`，所以这里用递归 walk 而不是直接类型断言。
+  /// `asFlattenedList()` 一般已经是一维；若底层仍返回嵌套结构，这里继续递归展开。
   Float32List _flattenAlpha(Object? outData, int expected) {
     final result = Float32List(expected);
     var i = 0;
